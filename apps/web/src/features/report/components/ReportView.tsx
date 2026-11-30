@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { FILTER_ALL } from '@kol/shared';
 
 import { AppShell } from '@/components/layout/AppShell';
+import { Logo } from '@/components/layout/Logo';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { SegmentedControl } from '@/components/common/SegmentedControl';
@@ -637,9 +638,18 @@ export function ReportView({
   );
 
   // View-only pages hide the navbar entirely — clients get no route into the
-  // rest of the app.
+  // rest of the app. They still carry the brand, on every view-only page
+  // (client link, influencer link, logged-in preview): the lockup alone, not a
+  // link, since there is nowhere for a client to go.
   if (viewOnly) {
-    return <div className="mx-auto max-w-7xl px-3 py-5 sm:px-5">{body}</div>;
+    return (
+      <div className="mx-auto max-w-7xl px-3 py-5 sm:px-5">
+        <div className="mb-4">
+          <Logo asLink={false} />
+        </div>
+        {body}
+      </div>
+    );
   }
 
   return (
