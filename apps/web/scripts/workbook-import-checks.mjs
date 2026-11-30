@@ -614,4 +614,91 @@ const parse = (wb) => parseWorkbook(XLSX, wb);
   );
   console.log('✅ links in a buyout column are not imported; a real article in the post column is');
 }
+// ---- only the post-link column holds posts (team rule, 2026-11-30) ---------
+{
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet([
+      ['Influencer', 'Profile link', 'Draft 1', 'Link Post', 'Remark'],
+      [
+        'postkol',
+        'https://www.tiktok.com/@postkol',
+        'https://www.tiktok.com/@postkol/video/7300000000000000031',
+        'https://www.tiktok.com/@postkol/video/7300000000000000032 https://www.punpro.com/p/777',
+        'ดูตัวอย่าง https://www.tiktok.com/@someoneelse/video/7300000000000000033',
+      ],
+      // a row whose only link sits outside the post column is still a KOL —
+      // it just has no post yet
+      ['waitkol', '', 'https://www.tiktok.com/@waitkol/video/7300000000000000034', '', ''],
+    ]),
+    'Timeline',
+  );
+  const out = parse(wb);
+  assert.deepEqual(
+    out.kols.map((k) => [k.username, k.links.map((l) => l.url)]),
+    [
+      [
+        'postkol',
+        [
+          'https://www.tiktok.com/@postkol/video/7300000000000000032',
+          'https://www.punpro.com/p/777',
+          'https://www.tiktok.com/@postkol',
+        ],
+      ],
+      ['waitkol', []],
+    ],
+    'only Link Post links are posts; the profile still rides along; the KOL row stays',
+  );
+  console.log('✅ only links in the post-link column are imported as posts');
+}
+{
+  // "Link Post" merged over three platform columns labels all three.
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['No', 'Name', 'Link Post', '', '', 'Remark'],
+    ['', '', 'TikTok', 'IG', 'FB', ''],
+    [
+      1,
+      'mergekol',
+      'https://www.tiktok.com/@mergekol/video/7300000000000000041',
+      'https://www.instagram.com/reel/Cmerge00001/',
+      'https://www.facebook.com/mergekol/posts/123456789',
+      'https://www.tiktok.com/@refclip/video/7300000000000000042',
+    ],
+  ]);
+  ws['!merges'] = [{ s: { r: 0, c: 2 }, e: { r: 0, c: 4 } }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Timeline');
+  const out = parse(wb);
+  assert.deepEqual(
+    out.kols.map((k) => [k.username, k.links.map((l) => l.platform)]),
+    [['mergekol', ['tiktok', 'instagram', 'facebook']]],
+    'all three columns under the merged header count; the remark does not',
+  );
+  console.log('✅ a merged "Link Post" header covers every column under it');
+}
+{
+  // No column is named as the post-link column: every link counts, as before.
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet([
+      ['username', 'TikTok', 'Facebook'],
+      [
+        'platkol',
+        'https://www.tiktok.com/@platkol/video/7300000000000000051',
+        'https://www.facebook.com/platkol/posts/987654321',
+      ],
+    ]),
+    'KOL List',
+  );
+  const out = parse(wb);
+  assert.deepEqual(
+    out.kols[0].links.map((l) => l.platform),
+    ['tiktok', 'facebook'],
+    'platform-named columns alone keep the old behaviour',
+  );
+  console.log('✅ a sheet that names no post-link column imports every link, as before');
+}
+
 console.log('\n✅ all import-behaviour checks passed');

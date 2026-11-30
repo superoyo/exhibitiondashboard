@@ -107,6 +107,16 @@ const COL_POST_BRAND = ['brand', 'แบรนด์', 'product', 'สินค�
 // presumed unrelated. Only buyout is enforced by column so far — other teams
 // still write real post links under "Remark", "Orther" and unnamed columns.
 const COL_BUYOUT = /buy\s*-?\s*out|บายเอา|บายเอ้า/;
+// What a header says when its column holds the links to the POSTS themselves:
+// "Link Post", "Link", "Post", "ลิงก์โพสต์", "URL". Team rule (2026-11-30): a
+// link counts as a post only when it sits in such a column — everything else in
+// the row (remarks, drafts, files, reference clips) is presumed unrelated. A
+// profile column ("Profile link") names the KOL but is not a post column.
+const COL_POST_LINK = /link|ลิงก์|ลิงค์|ลิ้งก์|ลิ้งค์|ลิ้ง|url|post|โพสต์|โพส/;
+const COL_PROFILE = /profile|โปรไฟล์|โพรไฟล์/;
+// A merged header wider than this is the sheet's title banner, not a column
+// group ("Link Post" over TikTok / IG / FB), and says nothing about a column.
+const MAX_GROUP_SPAN = 8;
 
 /**
  * "12,500", "฿12,500.50", "100K", "1.2m" → number. null when no digits.
@@ -304,6 +314,55 @@ function spreadVerticalMerges(
 }
 
 /**
+ * Each column's header as the sheet SHOWS it — the header row plus up to two
+ * rows above it, with merged group headers spread over the columns they span.
+ * "Link Post" merged across three platform columns labels all three; a plain
+ * read of the header row would see the label on the first and nothing on the
+ * rest. Used only to decide which columns hold post links: the `headers` array
+ * the other column picks rely on is left exactly as it was.
+ */
+function columnLabels(
+  xlsx: XlsxModule,
+  sheet: XLSX.WorkSheet,
+  rows: unknown[][],
+  headerIndex: number,
+): string[] {
+  const top = Math.max(0, headerIndex - 2);
+  let width = 0;
+  for (let r = top; r <= headerIndex; r++) width = Math.max(width, rows[r]?.length ?? 0);
+  const band: string[][] = [];
+  for (let r = top; r <= headerIndex; r++) {
+    band.push(Array.from({ length: width }, (_, c) => lower(rows[r]?.[c])));
+  }
+  try {
+    const origin = xlsx.utils.decode_range(sheet['!ref'] ?? 'A1').s;
+    for (const m of sheet['!merges'] ?? []) {
+      const r0 = m.s.r - origin.r;
+      const r1 = m.e.r - origin.r;
+      const c0 = m.s.c - origin.c;
+      const c1 = m.e.c - origin.c;
+      if (r1 < top || r0 > headerIndex || r0 < 0 || c0 < 0) continue;
+      if (c1 - c0 + 1 > MAX_GROUP_SPAN) continue;
+      const value = lower(rows[r0]?.[c0]);
+      if (!value) continue;
+      for (let r = Math.max(r0, top); r <= Math.min(r1, headerIndex); r++) {
+        const line = band[r - top];
+        if (!line) continue;
+        for (let c = c0; c <= c1 && c < width; c++) if (!line[c]) line[c] = value;
+      }
+    }
+  } catch {
+    // Malformed merge metadata — the header row's own cells still label.
+  }
+  return Array.from({ length: width }, (_, c) =>
+    band
+      .map((line) => line[c] ?? '')
+      .filter((v) => v && !looksUrl(v))
+      .join(' '),
+  );
+}
+
+/**
  * Cell hyperlinks, keyed by row index. Teams often hyperlink the KOL's *name*
  * to their profile page, so this is sometimes the only place a username appears.
  */
@@ -447,7 +506,15 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
     const cPostBrand = pickFree(COL_POST_BRAND);
 
     // buyout columns: their links are clip files, never posts
-    const buyoutCols = new Set(headers.flatMap((h, i) => (h && COL_BUYOUT.test(h) ? [i] : [])));
+    const labels = columnLabels(xlsx, sheet, rows, headerIndex);
+    const buyoutCols = new Set(labels.flatMap((l, i) => (l && COL_BUYOUT.test(l) ? [i] : [])));
+    // the columns that hold POST links. When the sheet names none (a bare list,
+    // or columns named only by platform) every column counts, as it always did.
+    const postCols = new Set(
+      labels.flatMap((l, i) =>
+        l && COL_POST_LINK.test(l) && !COL_PROFILE.test(l) && !buyoutCols.has(i) ? [i] : [],
+      ),
+    );
 
     // A "header" row that already contains links/@handles IS data.
     const headerIsData = headerRow.some((c) => looksUrl(cellText(c)) || /^@[\w.]+$/.test(text(c)));
@@ -459,14 +526,20 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
       const filled = row.filter((c) => text(c));
       if (!filled.length) continue;
 
-      const hyperUrls = (hyper[i] ?? [])
-        .filter((h) => !buyoutCols.has(h.col))
-        .map((h) => normalizeUrl(h.url.trim()))
-        .filter((u) => !NONWORK_URL.test(u));
-      const linkText = row
-        .map((c, ci) => (buyoutCols.has(ci) ? '' : text(c)))
-        .join('  ');
-      const urls = [...new Set([...urlsIn(linkText), ...hyperUrls])];
+      // Every link in the row with the column it came from: cell text first,
+      // in column order, then cell hyperlinks — the order the roster's primary
+      // link has always been picked in.
+      const found: { col: number; url: string }[] = [];
+      row.forEach((c, ci) => {
+        if (buyoutCols.has(ci)) return;
+        for (const url of urlsIn(text(c))) found.push({ col: ci, url });
+      });
+      for (const h of hyper[i] ?? []) {
+        if (buyoutCols.has(h.col)) continue;
+        const url = normalizeUrl(h.url.trim());
+        if (!NONWORK_URL.test(url)) found.push({ col: h.col, url });
+      }
+      const urls = [...new Set(found.map((f) => f.url))];
 
       // A short text-only row with no links is a section/category header.
       if (!urls.length && !multiSheet && cGroup < 0 && filled.length <= 2) {
@@ -476,7 +549,15 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
       }
 
       const profileUrls = urls.filter(isProfileUrl);
-      const workUrls = urls.filter((u) => !isProfileUrl(u));
+      // every non-profile link in the row, wherever it sits — only ever used
+      // to NAME the row and to tell a real row from a blank one
+      const anyWorkUrls = urls.filter((u) => !isProfileUrl(u));
+      // the row's POSTS: the non-profile links in the post-link column(s)
+      const workUrls = postCols.size
+        ? [...new Set(found.filter((f) => postCols.has(f.col)).map((f) => f.url))].filter(
+            (u) => !isProfileUrl(u),
+          )
+        : anyWorkUrls;
 
       // Username, in descending order of reliability.
       const colRaw = cUser >= 0 ? text(row[cUser]) : '';
@@ -508,14 +589,15 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
         if (at) username = at.slice(1);
       }
       if (!username && profileUrls.length) username = handleFromUrl(profileUrls[0] ?? '');
-      if (!username && workUrls.length) {
-        const preferred = workUrls.find((u) => platformOf(u) === 'tiktok') ?? workUrls[0] ?? '';
+      if (!username && anyWorkUrls.length) {
+        const preferred =
+          anyWorkUrls.find((u) => platformOf(u) === 'tiktok') ?? anyWorkUrls[0] ?? '';
         username = handleFromUrl(preferred);
       }
-      if (!username && !workUrls.length) continue; // nothing usable in this row
+      if (!username && !anyWorkUrls.length) continue; // nothing usable in this row
 
       // A header row leaking through: a header word with no post link.
-      if (!workUrls.length && HEADER_WORDS.has(username.toLowerCase())) continue;
+      if (!anyWorkUrls.length && HEADER_WORDS.has(username.toLowerCase())) continue;
 
       const columnGroup = cGroup >= 0 ? text(row[cGroup]) : '';
       const group = columnGroup || (multiSheet ? text(sheetName) || 'KOL' : section || 'KOL');
