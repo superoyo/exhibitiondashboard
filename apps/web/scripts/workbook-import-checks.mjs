@@ -570,4 +570,48 @@ const parse = (wb) => parseWorkbook(XLSX, wb);
   console.log('✅ an address column alone does not hide the work sheet');
 }
 
+// ---- buyout clips are files, not posts (Richesse, 2026-11-30) --------------
+{
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['Influencer', 'Platform', 'Link', 'ค่าตัว', 'Buyout', 'Link buy out', 'Post Date', 'Link Post'],
+    [
+      'mhoroattt', 'Tiktok', 'https://www.tiktok.com/@mhoroattt', 26250, '2 Months',
+      'https://drive.google.com/file/d/1bGVj5fO3W3l8IgVT/view?usp=sharing', '22 Oct',
+      'https://www.tiktok.com/@mhoroattt/video/7300000000000000021',
+    ],
+    [
+      // a buyout clip hosted somewhere that is NOT a known file host, and
+      // written as a cell hyperlink rather than as text
+      'chaladgin', 'Tiktok', 'https://www.tiktok.com/@chaladgin', 34650, 'ซื้อขาด',
+      'ไฟล์คลิป', '5 Nov',
+      'TT : https://www.tiktok.com/@chaladgin/video/7300000000000000022 Web : https://www.punpro.com/p/12345',
+    ],
+  ]);
+  ws.F3.l = { Target: 'https://files.example.com/buyout/chaladgin.mp4' };
+  XLSX.utils.book_append_sheet(wb, ws, 'Timeline');
+  const out = parse(wb);
+  assert.deepEqual(
+    out.kols.map((k) => [k.username, k.links.map((l) => `${l.platform} ${l.url}`)]),
+    [
+      [
+        'mhoroattt',
+        [
+          'tiktok https://www.tiktok.com/@mhoroattt/video/7300000000000000021',
+          'tiktok https://www.tiktok.com/@mhoroattt',
+        ],
+      ],
+      [
+        'chaladgin',
+        [
+          'tiktok https://www.tiktok.com/@chaladgin/video/7300000000000000022',
+          'website https://www.punpro.com/p/12345',
+          'tiktok https://www.tiktok.com/@chaladgin',
+        ],
+      ],
+    ],
+    'buyout links are dropped; the post, the article and the profile stay',
+  );
+  console.log('✅ links in a buyout column are not imported; a real article in the post column is');
+}
 console.log('\n✅ all import-behaviour checks passed');

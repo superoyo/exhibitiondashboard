@@ -100,6 +100,13 @@ const COL_POST_NO = [
   'episode',
 ];
 const COL_POST_BRAND = ['brand', 'แบรนด์', 'product', 'สินค้า'];
+// Columns that hold the BUYOUT deal — the term, and the link to the clip file
+// the client bought to reuse ("Buyout", "Link buy out", "ไฟล์สำหรับ buy out").
+// A link in one of these is a file handed over, not a post, so it is never
+// imported. Team rule (2026-11-30): a link outside the post-link column is
+// presumed unrelated. Only buyout is enforced by column so far — other teams
+// still write real post links under "Remark", "Orther" and unnamed columns.
+const COL_BUYOUT = /buy\s*-?\s*out|บายเอา|บายเอ้า/;
 
 /**
  * "12,500", "฿12,500.50", "100K", "1.2m" → number. null when no digits.
@@ -300,8 +307,11 @@ function spreadVerticalMerges(
  * Cell hyperlinks, keyed by row index. Teams often hyperlink the KOL's *name*
  * to their profile page, so this is sometimes the only place a username appears.
  */
-function collectHyperlinks(xlsx: XlsxModule, sheet: XLSX.WorkSheet): Record<number, string[]> {
-  const hyper: Record<number, string[]> = {};
+function collectHyperlinks(
+  xlsx: XlsxModule,
+  sheet: XLSX.WorkSheet,
+): Record<number, { col: number; url: string }[]> {
+  const hyper: Record<number, { col: number; url: string }[]> = {};
   try {
     const range = xlsx.utils.decode_range(sheet['!ref'] ?? 'A1');
     for (let r = range.s.r; r <= range.e.r; r++) {
@@ -310,7 +320,7 @@ function collectHyperlinks(xlsx: XlsxModule, sheet: XLSX.WorkSheet): Record<numb
         const target = cell?.l?.Target;
         if (target && /^https?:/i.test(target)) {
           const key = r - range.s.r;
-          (hyper[key] ??= []).push(target);
+          (hyper[key] ??= []).push({ col: c - range.s.c, url: target });
         }
       }
     }
@@ -436,6 +446,9 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
     const cPostNo = pickFree(COL_POST_NO);
     const cPostBrand = pickFree(COL_POST_BRAND);
 
+    // buyout columns: their links are clip files, never posts
+    const buyoutCols = new Set(headers.flatMap((h, i) => (h && COL_BUYOUT.test(h) ? [i] : [])));
+
     // A "header" row that already contains links/@handles IS data.
     const headerIsData = headerRow.some((c) => looksUrl(cellText(c)) || /^@[\w.]+$/.test(text(c)));
 
@@ -447,9 +460,13 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
       if (!filled.length) continue;
 
       const hyperUrls = (hyper[i] ?? [])
-        .map((u) => normalizeUrl(u.trim()))
+        .filter((h) => !buyoutCols.has(h.col))
+        .map((h) => normalizeUrl(h.url.trim()))
         .filter((u) => !NONWORK_URL.test(u));
-      const urls = [...new Set([...urlsIn(row.map(text).join('  ')), ...hyperUrls])];
+      const linkText = row
+        .map((c, ci) => (buyoutCols.has(ci) ? '' : text(c)))
+        .join('  ');
+      const urls = [...new Set([...urlsIn(linkText), ...hyperUrls])];
 
       // A short text-only row with no links is a section/category header.
       if (!urls.length && !multiSheet && cGroup < 0 && filled.length <= 2) {

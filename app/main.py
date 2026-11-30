@@ -108,7 +108,7 @@ def _seed_on_startup() -> None:
 @app.get("/api/version")
 def version():
     """Build marker — lets us confirm which commit Railway is actually running."""
-    return {"build": "campaign-hub-v137"}
+    return {"build": "campaign-hub-v138"}
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
