@@ -623,6 +623,7 @@ export function ReportView({
                   rows={rows}
                   colors={colors}
                   commercial={hasCommercial ? commercial : undefined}
+                  hideMoney={viewOnly}
                   scores={Object.keys(advisorScores).length ? advisorScores : undefined}
                 />
               </CardContent>

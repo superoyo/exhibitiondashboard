@@ -143,6 +143,7 @@ export function PostsTable({
   colors,
   hideMetrics = false,
   commercial,
+  hideMoney = false,
   scores,
 }: {
   rows: ReportRecordDerived[];
@@ -152,8 +153,14 @@ export function PostsTable({
    * seeing everyone else's numbers is a different (client) report.
    */
   hideMetrics?: boolean;
-  /** Present only on the logged-in team view. */
+  /** Sold KPIs (and, on the logged-in team view, price and boost). */
   commercial?: CommercialByUser;
+  /**
+   * Client-facing views: no ค่าตัว / บูส columns, whatever the data holds.
+   * Management decision 2026-11-30 — a client link is shown to other brands.
+   * The KPI ที่ขาย column stays.
+   */
+  hideMoney?: boolean;
   /** Stored advisor scores — absent on the influencer list and before a run. */
   scores?: ScoreByUser;
 }) {
@@ -162,7 +169,8 @@ export function PostsTable({
   const [ascending, setAscending] = useState(false);
 
   const columns = hideMetrics ? COLUMNS.filter((c) => !c.metric) : COLUMNS;
-  const showMoney = Boolean(commercial);
+  const showKpi = Boolean(commercial);
+  const showMoney = showKpi && !hideMoney;
 
   // A KPI target is sold per POSTING, but rows are per platform — so
   // achievement compares the target against the SUM of that posting's rows,
@@ -303,14 +311,14 @@ export function PostsTable({
                 </th>
               </Fragment>
             ))}
-            {showMoney && <th className="whitespace-nowrap py-2 pr-3 font-normal">KPI ที่ขาย</th>}
+            {showKpi && <th className="whitespace-nowrap py-2 pr-3 font-normal">KPI ที่ขาย</th>}
           </tr>
         </thead>
         <tbody>
           {sortedGroups.length === 0 && (
             <tr>
               <td
-                colSpan={columns.length + 1 + (showMoney ? 3 : 0)}
+                colSpan={columns.length + 1 + (showMoney ? 2 : 0) + (showKpi ? 1 : 0)}
                 className="py-3 text-muted-foreground"
               >
                 — ไม่มี (ทุกคนมี link แล้ว) —
@@ -477,7 +485,7 @@ export function PostsTable({
                     </>
                   )}
                   <td className="pr-3 text-muted-foreground">{row.posted || ''}</td>
-                  {showMoney && first && (
+                  {showKpi && first && (
                     <td rowSpan={span} className="pr-3 text-xs">
                       {kpiCell(row)}
                     </td>

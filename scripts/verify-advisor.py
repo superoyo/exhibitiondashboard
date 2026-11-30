@@ -229,22 +229,22 @@ check("30000" not in recs_json and '"cost' not in recs_json
 check(cl.get("/api/report/advisor?campaign=dm").status_code == 401,
       "advisor without login → 401 (campaign keys are guessable)")
 
-# The client LINK shows the full commercial picture + the stored analysis
-# (team decision 2026-09-01) — token-addressed, no session needed.
+# The client LINK shows the sold KPIs + the stored analysis — token-addressed,
+# no session needed. Price and boost are NOT on it (management, 2026-11-30).
 r = cl.get("/api/view/Tok111222333/advisor")
 check(r.status_code == 200 and r.json()["result"]["posts"][0]["score"] == 5,
       "client link reads the stored analysis by token")
 r = cl.get("/api/view/Tok111222333/commercial")
 j = r.json()
 check(r.status_code == 200
-      and j["kols"]["vidkol"] == {"cost_thb": 30000.0, "boost_thb": 5000.0,
-                                  "cost_note": None, "boost_note": None,
-                                  "kpis": [{"metric": "views", "target": 100000}],
+      and j["kols"]["vidkol"] == {"kpis": [{"metric": "views", "target": 100000}],
                                   "postings": []}
-      and j["kols"]["waitkol"]["cost_note"] == "Quota"
-      and j["kols"]["waitkol"]["cost_thb"] is None
+      and "waitkol" not in j["kols"]   # its only commercial data was a Quota note
       and j["group_kpis"] == {"Influ": [{"metric": "views", "target": 500000}]},
-      f"client link reads KPI/price/boost + Quota/Package notes by token: {r.text[:120]}")
+      f"client link reads the sold KPIs by token: {r.text[:120]}")
+check('"cost' not in r.text and '"boost' not in r.text
+      and "30000" not in r.text and "5000.0" not in r.text and "Quota" not in r.text,
+      f"client link carries no price, boost or money note: {r.text[:160]}")
 check(cl.get("/api/view/WRONGTOKEN00/advisor").status_code == 404
       and cl.get("/api/view/WRONGTOKEN00/commercial").status_code == 404,
       "wrong token → 404, nothing served")

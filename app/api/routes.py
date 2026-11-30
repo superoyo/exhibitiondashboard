@@ -1003,31 +1003,26 @@ def view_comments_export(view_token: str):
 
 @router.get("/view/{view_token}/commercial")
 def view_commercial(view_token: str, session: Session = Depends(db_dependency)):
-    """Per-KOL sold KPI / price / boost + group KPIs, for a client link.
+    """Per-KOL sold KPI + group KPIs, for a client link. NO MONEY.
 
-    These figures used to be login-only everywhere. On 2026-09-01 the team
-    decided the client link shows the full commercial picture — the client
-    bought these numbers. They stay OFF /api/report/data on purpose: that
-    endpoint is keyed by short guessable campaign keys, while this one needs
-    the 72-bit token, i.e. the link itself.
+    From 2026-09-01 this also carried each KOL's price and boost ("the client
+    bought these numbers"). Management reversed that on 2026-11-30: a client
+    link gets passed around and shown to other brands, and a fee or a boost
+    budget must not travel with it. So price, boost and their Quota/Package
+    notes are never serialised here — not hidden by the page, absent from the
+    response. They remain on the logged-in /api/roster/* reads only. The sold
+    KPI targets stay: they are what the report measures against, not money.
     """
     campaign = _view_campaign(view_token)
     kols = {}
     for k in session.scalars(select(ReportKol).where(
             ReportKol.campaign == campaign, ReportKol.active.is_(True))).all():
         kpis = _kpis_of(k)
-        postings = kol_postings(k)
-        if (k.cost_thb is None and k.boost_thb is None and not kpis
-                and not k.cost_note and not k.boost_note and not postings):
+        postings = [{"slot": p["slot"], "label": p["label"], "kpis": p.get("kpis") or []}
+                    for p in kol_postings(k)]
+        if not kpis and not postings:
             continue
-        kols[k.username.lower()] = {
-            "cost_thb": float(k.cost_thb) if k.cost_thb is not None else None,
-            "boost_thb": float(k.boost_thb) if k.boost_thb is not None else None,
-            "cost_note": k.cost_note,
-            "boost_note": k.boost_note,
-            "kpis": kpis,
-            "postings": postings,
-        }
+        kols[k.username.lower()] = {"kpis": kpis, "postings": postings}
     from app.models import ReportGroupKpi
     groups = {}
     for row in session.scalars(select(ReportGroupKpi).where(

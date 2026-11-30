@@ -217,8 +217,12 @@ check("an unnumbered two-row KOL keeps the FIRST row's money, as before",
       kw["postings"] == [] and kw["cost_thb"] == 45000.0 and kw["boost_thb"] == 20000.0
       and kw["kpis"] == [{"metric": "reach", "target": 600000}], json.dumps(kw, ensure_ascii=False)[:200])
 view = client.get("/api/view/TokPOST12345/commercial").json()["kols"]
-check("the client link gets the same per-posting figures",
-      [x["boost_thb"] for x in view["punpromotion"]["postings"]] == [10000.0, 12000.0, None])
+check("the client link gets each posting's KPI, and no money",
+      [x["slot"] for x in view["punpromotion"]["postings"]] == [1, 2, 3]
+      and view["punpromotion"]["postings"][1]["kpis"] == [{"metric": "views", "target": 50000}]
+      and all(set(x) == {"slot", "label", "kpis"} for x in view["punpromotion"]["postings"])
+      and "cost" not in json.dumps(view) and "boost" not in json.dumps(view),
+      json.dumps(view["punpromotion"], ensure_ascii=False)[:200])
 
 print("postings survive what touches the links")
 with session_scope() as session:

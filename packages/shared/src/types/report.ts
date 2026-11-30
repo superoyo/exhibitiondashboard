@@ -280,8 +280,11 @@ export interface ViewCommercialResponse {
   kols: Record<
     string,
     {
-      cost_thb: number | null;
-      boost_thb: number | null;
+      /** Never sent on a client link since 2026-11-30 (management decision):
+       *  price and boost stay on the logged-in roster reads. Optional so the
+       *  page's one commercial map can hold either source. */
+      cost_thb?: number | null;
+      boost_thb?: number | null;
       /** "Quota"/"Package" money cells — a word shown where the amount would be. */
       cost_note?: string | null;
       boost_note?: string | null;
