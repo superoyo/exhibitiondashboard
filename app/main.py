@@ -108,7 +108,7 @@ def _seed_on_startup() -> None:
 @app.get("/api/version")
 def version():
     """Build marker — lets us confirm which commit Railway is actually running."""
-    return {"build": "campaign-hub-v136"}
+    return {"build": "campaign-hub-v137"}
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -121,7 +121,7 @@ LEGACY_DIR = ROOT / "frontend"                  # pre-migration static pages
 _NO_CACHE = {"Cache-Control": "no-cache, must-revalidate", "Pragma": "no-cache"}
 _IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
 
-_DEFAULT_TITLE = "Influencer Real Time Report"
+_DEFAULT_TITLE = "Influencer Watch"
 _DEFAULT_DESC = "รายงานผล KOL/Influencer แบบเรียลไทม์"
 
 

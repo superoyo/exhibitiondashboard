@@ -20,6 +20,9 @@ export default {
         sans: ["'Noto Sans Thai'", 'system-ui', 'sans-serif'],
         // The logo lockup and avatar initials deliberately use a Latin stack.
         display: ['system-ui', "'Segoe UI'", 'Arial', 'sans-serif'],
+        // The Influencer Watch wordmark only. Urbanist is the geometric sans
+        // closest to the Far East Fame Line logo it sits beside.
+        brand: ["'Urbanist'", 'system-ui', "'Segoe UI'", 'Arial', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       colors: {

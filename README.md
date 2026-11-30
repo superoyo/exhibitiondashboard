@@ -1,4 +1,4 @@
-# Influencer Real Time Report
+# Influencer Watch
 
 > Multi-campaign KOL/Influencer report platform · **Live:** `https://exhibitiondashboard-production.up.railway.app`
 > (Railway subdomain — set under Settings → Networking; not in code)

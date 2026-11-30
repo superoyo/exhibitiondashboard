@@ -47,7 +47,7 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center">
       <div className="m-4 w-full max-w-[380px] rounded-2xl border border-border bg-white p-8 shadow-card-lg">
         <h1 className="mb-1 text-xl font-bold">
-          <Logo asLink={false} />
+          <Logo asLink={false} stacked />
         </h1>
         <p className="mb-6 text-[0.85rem] text-muted-foreground">
           เข้าสู่ระบบด้วยบัญชีพนักงาน (Wazzup)
