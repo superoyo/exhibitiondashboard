@@ -320,6 +320,20 @@ check("its stale stats are gone once it has no post link", views["planned"] == 0
 check("a KOL that still has its link keeps its stats", views["keeper"] == 4321)
 check("posts from a profile scrape are not touched", views["legacy"] == 999)
 
+print("\n== a long group name is shortened, not a failed import ==")
+LONG = "Tiktok Nano Influencer (Fol 1K+) Tiktok VDO Tie in \nเลือก 3 Account เท่านั้น"
+EXACT = "ก" * 64
+r = client.post("/api/roster/report/bulk?campaign=lg", headers=H, json={"kols": [
+    {"username": "a1", "group": LONG, "subgroup": LONG, "links": []},
+    {"username": "a2", "group": EXACT, "links": []},
+    {"username": "a3", "group": "Two\nlines", "links": []}]})
+check("the import succeeds", r.status_code == 200, r.text[:200])
+got = {k["username"]: k for k in client.get("/api/roster/report?campaign=lg", headers=H).json()["kols"]}
+check("the long name fits the column", len(got["a1"]["group"]) <= 64 and len(got["a1"]["subgroup"]) <= 64
+      and got["a1"]["group"].startswith("Tiktok Nano Influencer"), got["a1"]["group"])
+check("names within the limit are untouched",
+      got["a2"]["group"] == EXACT and got["a3"]["group"] == "Two\nlines")
+
 print()
 if FAILS:
     print(f"FAIL: {len(FAILS)} check(s) failed")

@@ -394,6 +394,20 @@ class BulkRosterIn(BaseModel):
     sheet_url: Optional[str] = None  # remember the source Google Sheet for re-sync
 
 
+GROUP_NAME_MAX = 64  # report_kols.content_group / subgroup, report_group_kpis.group_name
+
+
+def _fit_group(name: Optional[str]) -> str:
+    """A group name that fits its column. Sheets use whole sentences as section
+    headings; one of those over the limit used to fail the entire import with a
+    500. Names within the limit are kept exactly as the sheet writes them."""
+    name = (name or "").strip()
+    if len(name) <= GROUP_NAME_MAX:
+        return name
+    name = re.sub(r"\s+", " ", name)
+    return name if len(name) <= GROUP_NAME_MAX else name[:GROUP_NAME_MAX - 1].rstrip() + "…"
+
+
 def _separate_postings(rows: list) -> bool:
     """Are these sheet rows of ONE account separate sold postings?
 
@@ -488,8 +502,8 @@ def bulk_replace_report(body: BulkRosterIn, campaign: str = "pao",
             sort_order=i,  # keep the source file's row order
             username=u,
             display=(k.display or u).strip(),
-            content_group=(k.group or "KOL").strip() or "KOL",
-            subgroup=(k.subgroup.strip() if k.subgroup else None) or None,
+            content_group=_fit_group(k.group) or "KOL",
+            subgroup=_fit_group(k.subgroup) or None,
             campaign=campaign,
             url=primary or None,
             links_json=json.dumps(links, ensure_ascii=False) if links else None,
@@ -524,7 +538,7 @@ def bulk_replace_report(body: BulkRosterIn, campaign: str = "pao",
     if body.group_kpis:
         from app.models import ReportGroupKpi
         for g in body.group_kpis:
-            name = (g.group or "").strip()
+            name = _fit_group(g.group)
             cleaned = _clean_kpis(g.kpis)
             if not name or not cleaned:
                 continue

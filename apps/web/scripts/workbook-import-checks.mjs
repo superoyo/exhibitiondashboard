@@ -614,4 +614,26 @@ const parse = (wb) => parseWorkbook(XLSX, wb);
   );
   console.log('✅ links in a buyout column are not imported; a real article in the post column is');
 }
+// ---- "post FB Group" is a post column, not a category (House of Wellness, 2026-12-24)
+{
+  const post = 'https://www.facebook.com/groups/1000000000000001/posts/2000000000000002';
+  const build = (header, value) => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['No', 'Name', 'Link post Tiktok', header],
+        ['Nano'],
+        [1, 'popsoji', 'https://www.tiktok.com/@popsoji/video/7300000000000000031', value],
+      ]),
+      'Work',
+    );
+    return parse(wb).kols;
+  };
+  const kols = build('post FB Group ของลูกค้า (photo 1-4 ภาพ)', post);
+  assert.deepEqual(kols.map((k) => [k.username, k.group]), [['popsoji', 'Nano']]);
+  assert.ok(kols[0].links.some((l) => l.url === post), 'the FB group post is still imported');
+  assert.equal(build('Group', 'Review').at(-1).group, 'Review', 'a real Group column still counts');
+  console.log('✅ an "FB Group" post column is not read as the category column');
+}
 console.log('\n✅ all import-behaviour checks passed');

@@ -74,6 +74,9 @@ const COL_USERNAME = [
   'name',
 ];
 const COL_GROUP = ['หมวด', 'ประเภท', 'group', 'category', 'type', 'tier', 'กลุ่ม'];
+// "post FB Group ของลูกค้า" is where the KOL posted (the client's Facebook group),
+// not the KOL's category: read as one, every KOL's post URL became its group name.
+const FB_GROUP_HEADER = /(?:fb|facebook|เฟซบุ๊ก|เฟสบุ๊ค)\s*-?\s*(?:group|กลุ่ม)/;
 const COL_SUBGROUP = ['ย่อย', 'subgroup', 'sub'];
 const COL_FOLLOWERS = ['follow', 'ติดตาม', 'fan'];
 // Commercial columns from the planner's sheet. Boost is matched BEFORE cost so
@@ -428,7 +431,10 @@ export function parseWorkbook(xlsx: XlsxModule, wb: XLSX.WorkBook): ParsedWorkbo
     }
 
     const cUser = pickCol(headers, COL_USERNAME);
-    const cGroup = pickCol(headers, COL_GROUP);
+    const cGroup = pickCol(
+      headers.map((h) => (h && FB_GROUP_HEADER.test(h) ? '' : h)),
+      COL_GROUP,
+    );
     const cSub = pickCol(headers, COL_SUBGROUP);
     const cFollowers = pickCol(headers, COL_FOLLOWERS);
     // boost first, then cost among the REMAINING headers — "Boost Budget"
