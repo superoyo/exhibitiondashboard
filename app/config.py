@@ -35,8 +35,9 @@ TZ = ZoneInfo(TZ_NAME)
 
 # Apify actor + tuning knobs (kept here so they are easy to find / change).
 APIFY_ACTOR_ID: str = "clockworks~tiktok-scraper"
-# Candidates to stand in when that actor calls a public clip "not found". Only
-# /scrape/inspect can run them; no refresh does.
+# Stand-ins for when that actor calls a public clip "not found". A refresh uses
+# TIKTOK_BACKUP; /scrape/inspect can try any of them on one link.
+TIKTOK_BACKUP: str = "apidojo"
 TIKTOK_BACKUP_ACTORS: dict = {
     "harshmaur": "harshmaur~tiktok-scraper",
     "apidojo": "apidojo~tiktok-scraper-api",

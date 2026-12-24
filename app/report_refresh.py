@@ -28,6 +28,7 @@ from app.apify_client import (
     run_scrape_posts,
     run_scrape_profiles,
     run_scrape_x,
+    run_scrape_tiktok_backup,
     run_scrape_yt,
 )
 from app.aggregate import _parse_posted_at, _to_int
@@ -939,6 +940,31 @@ def _parse_report_items(items: List[Dict[str, Any]]):
     return posts, profile
 
 
+def _parse_tiktok_backup_items(items) -> List[Dict[str, Any]]:
+    """Posts from the backup actor (config.TIKTOK_BACKUP), in the main parser's
+    shape. A row with no numbers is a miss, never a real zero."""
+    posts = []
+    for it in items:
+        ch = it.get("channel") or {}
+        post = {
+            "username": _txt(ch.get("username")).strip().lower(),
+            "video_id": str(it.get("id") or ""),
+            "url": it.get("postPage"),
+            "caption": _txt(it.get("title"))[:2000] or None,
+            "cover_url": (it.get("video") or {}).get("cover"),
+            "avatar_url": ch.get("avatar"),
+            "posted_at": _parse_posted_at(it.get("uploadedAtFormatted")),
+            "views": _to_int(it.get("views")),
+            "likes": _to_int(it.get("likes")),
+            "comments": _to_int(it.get("comments")),
+            "shares": _to_int(it.get("shares")),
+            "saves": _to_int(it.get("bookmarks")),
+        }
+        if post["video_id"] and (post["views"] or post["likes"]):
+            posts.append(post)
+    return posts
+
+
 def _scrape_and_apply_profiles(campaign: str, handles) -> dict:
     """Scrape TikTok profiles for `handles` and write avatar/followers/display
     onto the campaign's active ReportKol rows. Returns {done, cost}.
@@ -1089,11 +1115,39 @@ def refresh_report(campaign: str = "pao") -> dict:
         index: Dict[str, Dict[str, Dict]] = {}  # platform -> {"id":{}, "handle":{}}
         SCRAPEABLE = ("tiktok", "facebook", "instagram", "youtube", "x")
 
+        backup_tried = set()  # TikTok ids already asked of the backup actor
+
+        def _tiktok_backup(urls: list, posts: list):
+            """(posts, cost) for the clips the main actor did not return, from
+            the backup actor. Each clip is asked for once; a backup failure
+            leaves the main results as they are."""
+            have = {p["video_id"] for p in posts}
+            missing = {}
+            for u in urls:
+                vid = post_id_from_url("tiktok", u)
+                if vid and vid not in have and vid not in backup_tried:
+                    missing[vid] = u.split("?")[0]
+            if not missing:
+                return [], 0.0
+            backup_tried.update(missing)
+            try:
+                items, meta = run_scrape_tiktok_backup(list(missing.values()), config.TIKTOK_BACKUP)
+                found = [p for p in _parse_tiktok_backup_items(items) if p["video_id"] in missing]
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Refresh[%s] TikTok backup failed: %s", campaign, _redact(exc))
+                return [], 0.0
+            log.info("Refresh[%s] TikTok backup: %d of %d", campaign, len(found), len(missing))
+            return found, meta.get("cost_usd") or 0.0
+
         def _scrape_platform(plat: str, urls: list):
             """Run the right actor + parser → (posts, meta, profile_dict)."""
             if plat == "tiktok":
                 items, meta = run_scrape_posts(urls, tolerate_failure=True)
-                posts, pr = _parse_report_items(items); return posts, meta, pr
+                posts, pr = _parse_report_items(items)
+                extra, extra_cost = _tiktok_backup(urls, posts)
+                if extra_cost:
+                    meta = {**meta, "cost_usd": (meta.get("cost_usd") or 0.0) + extra_cost}
+                return posts + extra, meta, pr
             if plat == "facebook":
                 # Reels: the posts scraper returns zeros for them and the reels
                 # actor only takes PAGE urls — so each reel's own public HTML is

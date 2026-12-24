@@ -388,7 +388,7 @@ check("views, likes, title and owner are read", (y.get("views"), y.get("likes"),
 with mock.patch.object(rr.httpx, "get", lambda *a, **k: httpx.Response(200, text="<html>sorry</html>")):
     check("a block page gives nothing, not zeros", rr._yt_html_stats(SHORT) is None)
 
-print("\n== the backup TikTok actors: trial endpoint only ==")
+print("\n== the backup TikTok actors: one link at a time ==")
 import app.apify_client as ac  # noqa: E402
 
 CLIP = "https://www.tiktok.com/@x/video/123"
@@ -411,6 +411,60 @@ with mock.patch.object(ac, "_execute", fake_execute):
     ran.clear()
     check("it needs a login", client.get("/api/scrape/inspect", params={
         "url": CLIP, "backup": "harshmaur"}).status_code == 401 and not ran)
+
+print("\n== a refresh asks the backup only for TikToks the main actor missed ==")
+TT = "https://www.tiktok.com/@{}/video/{}"
+asked, main_runs = [], []
+backup_down = False
+
+
+def fake_main(urls, **kw):
+    main_runs.append(list(urls))
+    out = [{"error": "Post not found or private.", "url": u} for u in urls if "/video/700" not in u]
+    out += [{"id": "7001", "input": "m1", "playCount": 50, "diggCount": 5, "webVideoUrl": TT.format("m1", 7001),
+             "authorMeta": {"name": "m1", "fans": 900}} for u in urls if "/video/7001" in u]
+    return out, {"cost_usd": 0.004}
+
+
+def fake_backup(urls, backup, **kw):
+    asked.append((backup, sorted(urls)))
+    if backup_down:
+        raise rr.ApifyError("down")
+    return [{"id": "8001", "title": "t", "views": 1000, "likes": 10, "comments": 1, "shares": 2, "bookmarks": 3,
+             "channel": {"username": "M2"}, "postPage": TT.format("m2", 8001),
+             "uploadedAtFormatted": "2026-12-01T10:00:00.000Z", "video": {"cover": "https://x/c.jpg"}},
+            {"id": "8002", "views": 0, "likes": 0},                  # an empty row
+            {"id": "9999", "views": 777, "likes": 7}], {"cost_usd": 0.003}  # someone else's clip
+
+
+def tt_refresh():
+    asked.clear(), main_runs.clear()
+    with mock.patch.object(rr, "run_scrape_posts", fake_main), \
+            mock.patch.object(rr, "run_scrape_tiktok_backup", fake_backup), \
+            mock.patch.object(rr, "_cache_campaign_images", lambda *a, **k: 0):
+        rr.refresh_report("tb")
+    return {x["username"]: x for x in client.get("/api/report/data?campaign=tb").json()["records"]}
+
+
+client.post("/api/roster/report/bulk?campaign=tb", headers=H, json={"kols": [
+    {"username": "m1", "group": "G", "links": [link("tiktok", TT.format("m1", 7001), "m1")]},
+    {"username": "m2", "group": "G", "links": [link("tiktok", TT.format("m2", 8001) + "?_r=1", "m2")]},
+    {"username": "m3", "group": "G", "links": [link("tiktok", TT.format("m3", 8002), "m3")]}]})
+got = tt_refresh()
+check("only the missed clips are asked for, once",
+      asked == [("apidojo", [TT.format("m2", 8001), TT.format("m3", 8002)])], str(asked))
+check("the main actor's clip is unchanged", (got["m1"]["views"], got["m1"]["followers"]) == (50, 900))
+check("a missed clip gets the backup's numbers", [got["m2"][f] for f in (
+    "views", "likes", "comments", "shares", "saves", "posted")] == [1000, 10, 1, 2, 3, "2026-12-01"], str(got["m2"]))
+check("an empty backup row stays 'no data'", not got["m3"]["has_data"] and got["m3"]["views"] == 0)
+backup_down = True
+got = tt_refresh()
+check("a backup failure costs nothing already known",
+      rr.state_for("tb")["status"] == "success" and got["m1"]["views"] == 50 and got["m2"]["views"] == 1000)
+sent = []
+with mock.patch.object(ac, "_execute", lambda payload, **kw: sent.append((kw["actor_id"], payload)) or ([], {})):
+    ac.run_scrape_tiktok_backup(["u"], "apidojo")
+check("the backup looks from Thailand", sent == [("apidojo~tiktok-scraper-api", {"postURLs": ["u"], "location": "TH"})])
 
 print("\n== a share link becomes the real post link, and stays that way ==")
 SH = "https://www.facebook.com/share/r/tok1/?mibextid=x"
