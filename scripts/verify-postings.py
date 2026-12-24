@@ -388,6 +388,30 @@ check("views, likes, title and owner are read", (y.get("views"), y.get("likes"),
 with mock.patch.object(rr.httpx, "get", lambda *a, **k: httpx.Response(200, text="<html>sorry</html>")):
     check("a block page gives nothing, not zeros", rr._yt_html_stats(SHORT) is None)
 
+print("\n== the backup TikTok actors: trial endpoint only ==")
+import app.apify_client as ac  # noqa: E402
+
+CLIP = "https://www.tiktok.com/@x/video/123"
+ran = []
+
+
+def fake_execute(payload, *, actor_id=None, **kw):
+    ran.append((actor_id, payload.get("postURLs")))
+    return [{"id": "123"}], {"status": "SUCCEEDED", "partial": False, "cost_usd": 0.001}
+
+
+with mock.patch.object(ac, "_execute", fake_execute):
+    def inspect(**q):
+        return client.get("/api/scrape/inspect", headers=H, params={"url": CLIP, **q}).status_code
+    check("a named backup runs its own actor", inspect(backup="harshmaur") == 200
+          and ran == [("harshmaur~tiktok-scraper", [CLIP])], str(ran))
+    ran.clear()
+    check("any other name is refused and runs nothing", inspect(backup="someone~else") == 400 and not ran)
+    check("no backup asked: the usual actor", inspect() == 200 and ran == [(None, [CLIP])], str(ran))
+    ran.clear()
+    check("it needs a login", client.get("/api/scrape/inspect", params={
+        "url": CLIP, "backup": "harshmaur"}).status_code == 401 and not ran)
+
 print("\n== a share link becomes the real post link, and stays that way ==")
 SH = "https://www.facebook.com/share/r/tok1/?mibextid=x"
 SH2 = "https://www.facebook.com/share/p/tok2/"

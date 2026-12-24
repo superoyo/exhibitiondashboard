@@ -35,6 +35,12 @@ TZ = ZoneInfo(TZ_NAME)
 
 # Apify actor + tuning knobs (kept here so they are easy to find / change).
 APIFY_ACTOR_ID: str = "clockworks~tiktok-scraper"
+# Candidates to stand in when that actor calls a public clip "not found". Only
+# /scrape/inspect can run them; no refresh does.
+TIKTOK_BACKUP_ACTORS: dict = {
+    "harshmaur": "harshmaur~tiktok-scraper",
+    "apidojo": "apidojo~tiktok-scraper-api",
+}
 FB_ACTOR_ID: str = "apify~facebook-posts-scraper"  # campaign report Facebook posts
 # Facebook REELS need their own actor — the posts scraper has no view counts
 FB_REEL_ACTOR_ID: str = os.getenv("FB_REEL_ACTOR_ID", "apify~facebook-reels-scraper")

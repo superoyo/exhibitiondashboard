@@ -751,9 +751,10 @@ def resolve_handles(body: ResolveIn):
 
 
 @router.get("/scrape/inspect")
-def scrape_inspect(url: str = Query(...), platform: str = ""):
+def scrape_inspect(url: str = Query(...), platform: str = "", backup: str = ""):
     """Debug: run the matching actor on ONE post URL and return the raw item(s)
-    so its exact field names can be verified. Costs one small Apify scrape."""
+    so its exact field names can be verified. Costs one small Apify scrape.
+    `backup` runs a candidate stand-in for the TikTok actor instead."""
     from app import apify_client as ac
     from app.report_refresh import _needs_resolve, _resolve_link, platform_of
     if _needs_resolve(url):
@@ -764,8 +765,13 @@ def scrape_inspect(url: str = Query(...), platform: str = ""):
           "x": ac.run_scrape_x}.get(plat)
     if not fn:
         raise HTTPException(400, f"platform '{plat}' ไม่รองรับการดึง stat")
+    if backup and (plat != "tiktok" or backup not in config.TIKTOK_BACKUP_ACTORS):
+        raise HTTPException(400, f"ไม่มีตัวสำรอง '{backup}' สำหรับ {plat}")
     try:
-        items, meta = fn([url], tolerate_failure=True)
+        if backup:
+            items, meta = ac.run_scrape_tiktok_backup([url], backup)
+        else:
+            items, meta = fn([url], tolerate_failure=True)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, f"scrape failed: {exc}")
     return {

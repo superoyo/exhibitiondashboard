@@ -86,6 +86,15 @@ def run_scrape_posts(
                     tolerate_failure=tolerate_failure)
 
 
+def run_scrape_tiktok_backup(
+    post_urls: List[str], backup: str, *, poll_interval: float = 5.0, timeout_s: float = 120.0,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Read specific TikTok posts with a candidate backup actor (trial only).
+    Raises KeyError for a name that is not in config.TIKTOK_BACKUP_ACTORS."""
+    return _execute({"postURLs": post_urls}, actor_id=config.TIKTOK_BACKUP_ACTORS[backup],
+                    poll_interval=poll_interval, timeout_s=timeout_s, tolerate_failure=True)
+
+
 def run_scrape_profiles(
     usernames: List[str],
     *,
