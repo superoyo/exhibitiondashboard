@@ -178,6 +178,33 @@ def _needs_resolve(url: Optional[str]) -> bool:
             or "fb.watch" in u or "story.php" in u or "l.facebook.com" in u)
 
 
+def _is_fb_login(url: Optional[str]) -> bool:
+    """A Facebook login/checkpoint wall — never a post."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    return (host == "facebook.com" or host.endswith(".facebook.com")) and bool(
+        re.match(r"/(login|checkpoint)(\.php)?(/|$)", parts.path, re.I))
+
+
+def _fb_post_behind_login(hops: List[str]) -> str:
+    """The post a login wall was guarding: the wall names it in ?next=, and the
+    redirects before it usually passed through it. "" when neither does."""
+    from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
+    for hop in reversed(hops):
+        cand = (parse_qs(urlsplit(hop).query).get("next") or [""])[0] if _is_fb_login(hop) else hop
+        parts = urlsplit(cand)
+        host = (parts.hostname or "").lower()
+        if not (host == "facebook.com" or host.endswith(".facebook.com")) or _is_fb_login(cand):
+            continue
+        if not re.search(r"/(posts|videos|reel|permalink)/|/watch|story_fbid=|fbid=", cand, re.I):
+            continue
+        query = [(k, v) for k, v in parse_qsl(parts.query)
+                 if k not in ("rdid", "share_url", "mibextid")]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    return ""
+
+
 def _resolve_link(url: str) -> str:
     """Follow the redirect of a short/share link to its canonical URL. FB share
     links dead-end at a login wall, so also dig the real post URL out of the
@@ -201,8 +228,12 @@ def _resolve_link(url: str) -> str:
                 m = re.search(pat, html, re.I)
                 if m:
                     cand = m.group(1).replace("\\/", "/").replace("&amp;", "&")
-                    if "facebook.com" in cand and "/share/" not in cand:
+                    if ("facebook.com" in cand and "/share/" not in cand
+                            and not _is_fb_login(cand)):  # the wall's own canonical
                         return cand
+            if _is_fb_login(final):
+                # keep the team's link over the wall: it still opens for people
+                return _fb_post_behind_login([str(h.url) for h in r.history] + [final]) or url
             return final
     except Exception:  # noqa: BLE001 — keep the original url on any failure
         return url
@@ -433,6 +464,47 @@ def _parse_yt_items(items):
             "comments": _first_num(it, _YT_CMTS), "shares": 0, "saves": 0,
         })
     return posts
+
+
+def _yt_actor_url(url: str) -> str:
+    """Shorts go to the actor as the same video's plain watch link."""
+    vid = post_id_from_url("youtube", url)
+    return f"https://www.youtube.com/watch?v={vid}" if vid and "/shorts/" in url.lower() else url
+
+
+def _yt_html_stats(url: str) -> Optional[dict]:
+    """Views/likes from a video's own public page (free), for videos the actor
+    returned nothing for. Comments are not in that HTML. None on any miss."""
+    vid = post_id_from_url("youtube", url)
+    if not vid:
+        return None
+    try:
+        r = httpx.get(f"https://www.youtube.com/watch?v={vid}",
+                      headers=_BROWSER_HEADERS, timeout=15, follow_redirects=True)
+        if r.status_code != 200:
+            return None
+        html = r.text or ""
+    except Exception:  # noqa: BLE001
+        return None
+    start = html.find('"videoDetails":{"videoId":"%s"' % vid)
+    if start < 0:  # removed, private, or a block page
+        return None
+    details = html[start:]
+    views = re.search(r'"viewCount":"(\d+)"', details)
+    if not views:
+        return None
+    title = re.search(r'"title":("(?:[^"\\]|\\.)*")', details)
+    likes = re.search(r'"likeCount":"(\d+)"', html)
+    posted = re.search(r'"publishDate":"([^"]+)"', html)
+    owner = re.search(r'"ownerProfileUrl":"[^"]*/@([^"/]+)"', html)
+    return {
+        "username": owner.group(1).lower() if owner else "", "video_id": vid, "url": url,
+        "caption": json.loads(title.group(1))[:2000] if title else None,
+        "cover_url": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg", "avatar_url": None,
+        "posted_at": _parse_posted_at(posted.group(1)) if posted else None,
+        "views": int(views.group(1)), "likes": int(likes.group(1)) if likes else 0,
+        "comments": 0, "shares": 0, "saves": 0,
+    }
 
 
 def _parse_x_items(items):
@@ -1026,7 +1098,15 @@ def refresh_report(campaign: str = "pao") -> dict:
             if plat == "instagram":
                 items, meta = run_scrape_ig(urls, tolerate_failure=True); return _parse_ig_items(items), meta, {}
             if plat == "youtube":
-                items, meta = run_scrape_yt(urls, tolerate_failure=True); return _parse_yt_items(items), meta, {}
+                items, meta = run_scrape_yt([_yt_actor_url(u) for u in urls], tolerate_failure=True)
+                posts = _parse_yt_items(items)
+                have = {p["video_id"] for p in posts}
+                for u in urls:
+                    if post_id_from_url("youtube", u) not in have:
+                        hp = _yt_html_stats(u)
+                        if hp:
+                            posts.append(hp)
+                return posts, meta, {}
             if plat == "x":
                 items, meta = run_scrape_x(urls, tolerate_failure=True); return _parse_x_items(items), meta, {}
             return [], {}, {}

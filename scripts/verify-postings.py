@@ -334,6 +334,60 @@ check("the long name fits the column", len(got["a1"]["group"]) <= 64 and len(got
 check("names within the limit are untouched",
       got["a2"]["group"] == EXACT and got["a3"]["group"] == "Two\nlines")
 
+print("\n== a Facebook login wall never replaces the post link ==")
+from unittest import mock  # noqa: E402
+
+import httpx  # noqa: E402
+
+import app.report_refresh as rr  # noqa: E402
+
+SHARE = "https://www.facebook.com/share/r/abc123/?mibextid=x"
+STORY = "https://www.facebook.com/story.php?story_fbid=111&id=222"
+WALL = '<link rel="canonical" href="https://www.facebook.com/login" />'
+RealClient = httpx.Client
+
+
+def resolve(routes):
+    """_resolve_link(SHARE) against canned (status, location, body) answers."""
+    def handler(req):
+        for prefix, (code, loc, body) in routes.items():
+            if str(req.url).startswith(prefix):
+                return httpx.Response(code, headers={"location": loc} if loc else {}, text=body)
+        return httpx.Response(404)
+    with mock.patch("httpx.Client", lambda **kw: RealClient(
+            transport=httpx.MockTransport(handler), **kw)), \
+            mock.patch("app.netguard.is_public_http_url", lambda u: True):
+        return rr._resolve_link(SHARE)
+
+
+FB = "https://www.facebook.com"
+NEXT = FB + "/login/?next=https%3A%2F%2Fwww.facebook.com%2Fstory.php%3Fstory_fbid%3D111%26id%3D222%26rdid%3Dz"
+got = resolve({FB + "/share": (302, NEXT, ""), FB + "/login": (200, "", WALL)})
+check("the wall's ?next= gives the post", got == STORY, got)
+got = resolve({FB + "/share": (302, STORY + "&rdid=z", ""), FB + "/story": (302, FB + "/login/", ""),
+               FB + "/login": (200, "", WALL)})
+check("else the redirect before the wall does", got == STORY, got)
+got = resolve({FB + "/share": (302, FB + "/login/", ""), FB + "/login": (200, "", WALL)})
+check("else the team's own link is kept", got == SHARE, got)
+got = resolve({FB + "/share": (302, FB + "/page/posts/9", ""), FB + "/page": (200, "", "")})
+check("a link that opens resolves as before", got == FB + "/page/posts/9", got)
+got = resolve({FB + "/share": (200, "", '<link rel="canonical" href="https://www.facebook.com/reel/5/" />')})
+check("a share page's canonical is still used", got == FB + "/reel/5/", got)
+
+print("\n== YouTube: the video page fills in what the actor misses ==")
+SHORT = "https://www.youtube.com/shorts/abcDEF12345?feature=share"
+check("a short is sent as its watch link", rr._yt_actor_url(SHORT) == "https://www.youtube.com/watch?v=abcDEF12345")
+check("other links are sent unchanged", rr._yt_actor_url("https://youtu.be/abcDEF12345") == "https://youtu.be/abcDEF12345")
+PAGE = ('{"videoDetails":{"videoId":"abcDEF12345","title":"A \\"b\\"","viewCount":"1311"},'
+        '"likeCount":"21","publishDate":"2026-12-21T03:07:30-08:00",'
+        '"ownerProfileUrl":"http://www.youtube.com/@Someone"}')
+with mock.patch.object(rr.httpx, "get", lambda *a, **k: httpx.Response(200, text=PAGE)):
+    y = rr._yt_html_stats(SHORT) or {}
+check("views, likes, title and owner are read", (y.get("views"), y.get("likes"), y.get("caption"), y.get("username"))
+      == (1311, 21, 'A "b"', "someone"), str(y))
+with mock.patch.object(rr.httpx, "get", lambda *a, **k: httpx.Response(200, text="<html>sorry</html>")):
+    check("a block page gives nothing, not zeros", rr._yt_html_stats(SHORT) is None)
+
 print()
 if FAILS:
     print(f"FAIL: {len(FAILS)} check(s) failed")
