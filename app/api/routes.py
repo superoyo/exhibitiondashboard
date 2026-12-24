@@ -27,9 +27,11 @@ from app.report_refresh import (
     fetch_profiles,
     is_profile_link,
     kol_links,
+    known_post_links,
     kol_postings,
     platform_of,
     posting_blocks,
+    real_post_link,
     refresh_report,
     state_for,
 )
@@ -453,6 +455,7 @@ def bulk_replace_report(body: BulkRosterIn, campaign: str = "pao",
     def first(values):
         return next((v for v in values if v), None)
 
+    known = known_post_links(campaign)
     session.execute(delete(ReportKol).where(ReportKol.campaign == campaign))
     for i, (u, rows) in enumerate(grouped.items()):
         k = rows[0]  # the first row names the account: display, group, order
@@ -462,7 +465,7 @@ def bulk_replace_report(body: BulkRosterIn, campaign: str = "pao",
             for ln in (row.links or []):
                 if not (ln.url and ln.url.strip()):
                     continue
-                url = ln.url.strip()
+                url = real_post_link(ln.url.strip(), known)
                 key = ((ln.platform or ""), _link_key(url))
                 if key in dedup:
                     continue
@@ -497,7 +500,7 @@ def bulk_replace_report(body: BulkRosterIn, campaign: str = "pao",
             cost = first(pp["cost_thb"] for pp in postings)
             boost = first(pp["boost_thb"] for pp in postings)
             kpi_json = _clean_kpis(first(pp["kpis"] for pp in postings))
-        primary = (k.url.strip() if k.url else "") or (links[0]["url"] if links else "")
+        primary = (real_post_link(k.url.strip(), known) if k.url else "") or (links[0]["url"] if links else "")
         session.add(ReportKol(
             sort_order=i,  # keep the source file's row order
             username=u,

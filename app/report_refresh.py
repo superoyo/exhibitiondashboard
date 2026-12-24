@@ -239,6 +239,51 @@ def _resolve_link(url: str) -> str:
         return url
 
 
+def _is_share_link(url: Optional[str]) -> bool:
+    """A link from an app's Share button: a token that redirects to the post.
+    (story.php needs resolving too, but its post is in the query string.)"""
+    u = (url or "").lower()
+    return _needs_resolve(u) and "story.php" not in u and "l.facebook.com" not in u
+
+
+def _is_real_post_link(url: Optional[str]) -> bool:
+    """Names one post by itself — safe to keep in place of a share link."""
+    u = url or ""
+    plat = platform_of(u)
+    if _is_share_link(u) or _is_fb_login(u) or is_profile_link(plat, u):
+        return False
+    return bool(post_id_from_url(plat, u)
+                or re.search(r"(facebook|tiktok)\.com/.*(/posts/|/videos/|/photo)", u, re.I))
+
+
+def known_post_links(campaign: str) -> Dict[str, str]:
+    """{share link: the post it leads to}, as earlier refreshes found them. Kept
+    apart from the roster because every sheet sync replaces the roster, and the
+    sheet still has the share link."""
+    from app.settings import get_setting
+    try:
+        found = json.loads(get_setting(f"post_links:{campaign}") or "{}")
+        return found if isinstance(found, dict) else {}
+    except ValueError:
+        return {}
+
+
+def real_post_link(url: str, known: Dict[str, str]) -> str:
+    """The post behind a share link when it is known, else the link itself."""
+    return known.get(_url_key(url), url) if _is_share_link(url) else url
+
+
+def _remember_post_links(campaign: str, pairs) -> None:
+    """Store (share link, real link) pairs found by a refresh."""
+    known = known_post_links(campaign)
+    fresh = {_url_key(share): real for share, real in pairs
+             if _is_share_link(share) and _is_real_post_link(real)
+             and platform_of(share) == platform_of(real)}
+    if any(known.get(k) != v for k, v in fresh.items()):
+        from app.settings import set_setting
+        set_setting(f"post_links:{campaign}", json.dumps({**known, **fresh}, ensure_ascii=False))
+
+
 def kol_links(k) -> list:
     """All (platform,url,handle) links for a KOL — from links_json, else the
     single url column (pre-multiplatform data)."""
@@ -581,6 +626,31 @@ def _is_fb_reel(url: Optional[str]) -> bool:
     return ("facebook.com" in u or "fb.com" in u) and ("/reel/" in u or "/reels/" in u)
 
 
+def _fb_reel_in_item(it: dict) -> str:
+    """The reel an actor item is about, when it names exactly one."""
+    text = json.dumps(it, default=str)
+    ids = set(re.findall(r"facebook\.com/reel/(\d+)", text))
+    return f"https://www.facebook.com/reel/{ids.pop()}/" if len(ids) == 1 else ""
+
+
+def _fb_reel_behind(url: str) -> str:
+    """The reel a story/video link opens as, from its public page. "" if none."""
+    try:
+        from app.netguard import is_public_http_url
+        if not is_public_http_url(url):
+            return ""
+        r = httpx.get(url, headers=_BROWSER_HEADERS, timeout=15, follow_redirects=True)
+        page = str(r.url)
+        for pat in (r'rel=["\']canonical["\'][^>]*href=["\']([^"\']+)["\']',
+                    r'property=["\']og:url["\'][^>]*content=["\']([^"\']+)["\']'):
+            m = re.search(pat, r.text or "", re.I)
+            page += " " + (m.group(1) if m else "")
+    except Exception:  # noqa: BLE001
+        return ""
+    m = re.search(r"facebook\.com/reel/(\d+)", page)
+    return f"https://www.facebook.com/reel/{m.group(1)}/" if m else ""
+
+
 def _reduced_num(s) -> int:
     """'668' / '1.2K' / '3.4M' -> int (FB's share_count_reduced strings)."""
     t = str(s or "").strip().replace(",", "")
@@ -757,6 +827,7 @@ def _parse_fb_items(items):
                 "likes": _first_num(it, _FB_LIKES),
                 "comments": _first_num(it, _FB_CMTS),
                 "shares": _first_num(it, _FB_SHARES),
+                "_reel": _fb_reel_in_item(it),
                 "saves": 0,
             })
         except Exception as exc:  # noqa: BLE001 — one odd item must never kill the batch
@@ -995,8 +1066,13 @@ def refresh_report(campaign: str = "pao") -> dict:
         # Resolve short/share links to their canonical URL so post-id / page-name
         # matching works (FB share links, vt.tiktok.com, fb.watch, story.php).
         st.update(message="กำลังตรวจลิงก์…")
+        known_links = known_post_links(campaign)
+        shared = []  # (link dict, the share link the team gave)
         for _u, links in roster:
             for ln in links:
+                if _is_share_link(ln["url"]):
+                    shared.append((ln, ln["url"]))
+                    ln["url"] = real_post_link(ln["url"], known_links)
                 if _needs_resolve(ln["url"]):
                     final = _resolve_link(ln["url"])
                     if final and final != ln["url"]:
@@ -1033,6 +1109,20 @@ def refresh_report(campaign: str = "pao") -> dict:
                     posts += p2; pr.update(pr2)
                     cost_sum += meta.get("cost_usd") or 0.0
                     part = part or bool(meta.get("partial"))
+                # A reel shared as a story/video link comes back from the posts
+                # actor with no numbers at all — read it as the reel it is.
+                hidden = []  # (link, its empty post, reel url)
+                for u in normal:
+                    pid = post_id_from_url("facebook", u)
+                    empty = next((p for p in posts if pid and p["video_id"] == pid),
+                                 posts[0] if len(normal) == 1 and len(posts) == 1 else None)
+                    if (not empty or "/posts/" in u or "/photo" in u
+                            or any(empty.get(f) for f in ("views", "likes", "comments", "shares"))):
+                        continue
+                    reel = empty.get("_reel") or _fb_reel_behind(u)
+                    if reel:
+                        hidden.append((u, empty, reel))
+                reels = list(dict.fromkeys(reels + [reel for _u, _p, reel in hidden]))
                 if reels:
                     html_posts, owner_pages = [], {}
                     # each reel page is a 2-3MB fetch — do them concurrently
@@ -1094,6 +1184,13 @@ def refresh_report(campaign: str = "pao") -> dict:
                         except (ApifyError, httpx.HTTPError) as exc:
                             log.error("FB reels page sweep failed: %s", exc)
                     posts += html_posts
+                    for u, empty, reel in hidden:
+                        hit = next((p for p in html_posts
+                                    if p["video_id"] == post_id_from_url("facebook", reel)), None)
+                        if hit:  # answer for the link that was asked about
+                            posts = [p for p in posts if p is not empty]
+                            posts.append({**hit, "username": empty["username"] or hit["username"],
+                                          "video_id": empty["video_id"], "url": reel, "_real_url": reel})
                 return posts, {"cost_usd": cost_sum or None, "partial": part}, pr
             if plat == "instagram":
                 items, meta = run_scrape_ig(urls, tolerate_failure=True); return _parse_ig_items(items), meta, {}
@@ -1188,6 +1285,8 @@ def refresh_report(campaign: str = "pao") -> dict:
                 post = (slot["id"].get(pid) if pid else None) or slot["handle"].get(handle_from_url(ln["url"]))
                 if post:
                     _add_row(uname, plat, post, ln)
+                    if post.get("_real_url"):
+                        ln["url"] = post["_real_url"]
                 else:
                     need_single.append((uname, ln))
 
@@ -1386,6 +1485,11 @@ def refresh_report(campaign: str = "pao") -> dict:
                     k.display = nick_by_user[u]
                 if avatar_by_user.get(u):
                     k.avatar_url = avatar_by_user[u]
+
+        try:  # so the next sheet sync keeps the real link, not the share link
+            _remember_post_links(campaign, [(share, ln["url"]) for ln, share in shared])
+        except Exception as exc:  # noqa: BLE001 — never fail a finished refresh
+            log.warning("Refresh[%s]: could not store post links: %s", campaign, exc)
 
         scrape_errors = list(dict.fromkeys(scrape_errors))  # dedup repeats
         n_posts = len(rows)

@@ -388,6 +388,87 @@ check("views, likes, title and owner are read", (y.get("views"), y.get("likes"),
 with mock.patch.object(rr.httpx, "get", lambda *a, **k: httpx.Response(200, text="<html>sorry</html>")):
     check("a block page gives nothing, not zeros", rr._yt_html_stats(SHORT) is None)
 
+print("\n== a share link becomes the real post link, and stays that way ==")
+SH = "https://www.facebook.com/share/r/tok1/?mibextid=x"
+SH2 = "https://www.facebook.com/share/p/tok2/"
+SH3 = "https://www.facebook.com/share/p/tok3/"
+VID = "https://www.facebook.com/story.php?story_fbid=111&id=222"
+PHOTO = "https://www.facebook.com/page2/posts/333"
+REEL = "https://www.facebook.com/reel/999/"
+SHEET = {"kols": [
+    {"username": "r1", "group": "G", "links": [link("facebook", SH, "")]},
+    {"username": "r2", "group": "G", "links": [link("facebook", SH2, "")]},
+    {"username": "r3", "group": "G", "links": [link("facebook", SH3, "")]}]}
+looked_up = []
+
+
+def fake_resolve(url):
+    looked_up.append(url)
+    return {SH: VID, SH2: PHOTO}.get(url, url)
+
+
+def fake_fb(urls, **kw):
+    out = []
+    if any("111" in u for u in urls):  # a reel: the posts actor has no numbers
+        out.append({"postId": "111", "url": VID})
+    if any("333" in u for u in urls):
+        out.append({"postId": "333", "url": PHOTO, "pageName": "page2", "likes": 12})
+    return out, {"cost_usd": 0.0}
+
+
+def fake_reel(url):
+    return {"username": "222", "video_id": "999", "url": REEL, "caption": None, "cover_url": None,
+            "avatar_url": None, "posted_at": None, "views": 0, "likes": 72, "comments": 0,
+            "shares": 1, "saves": 0, "_owner": "222"} if "999" in url else None
+
+
+def fb_refresh():
+    with mock.patch.object(rr, "_resolve_link", fake_resolve), \
+            mock.patch.object(rr, "run_scrape_fb", fake_fb), \
+            mock.patch.object(rr, "_fb_reel_behind", lambda u: REEL if "111" in u else ""), \
+            mock.patch.object(rr, "_fb_reel_html_stats", fake_reel), \
+            mock.patch.object(rr, "run_scrape_fb_reels", lambda *a, **k: ([], {})), \
+            mock.patch.object(rr, "run_scrape_fb_pages", lambda *a, **k: ([], {})), \
+            mock.patch.object(rr, "_cache_campaign_images", lambda *a, **k: 0):
+        rr.refresh_report("sl")
+
+
+def stored():
+    kols = client.get("/api/roster/report?campaign=sl", headers=H).json()["kols"]
+    return {k["username"]: k["links"][0]["url"] for k in kols}
+
+
+def shown():
+    return {x["username"]: x for x in client.get("/api/report/data?campaign=sl").json()["records"]}
+
+
+client.post("/api/roster/report/bulk?campaign=sl", headers=H, json=SHEET)
+check("(before) the roster has the sheet's share links", stored()["r1"] == SH)
+fb_refresh()
+WANT = {"r1": REEL, "r2": PHOTO, "r3": SH3}
+check("refresh stores the real links; an unopened one is kept", stored() == WANT, str(stored()))
+got = shown()
+check("the reel has its numbers, not zeros", (got["r1"]["likes"], got["r1"]["shares"]) == (72, 1), str(got["r1"]))
+check("an ordinary post is read as before", got["r2"]["likes"] == 12)
+client.post("/api/roster/report/bulk?campaign=sl", headers=H, json=SHEET)
+check("syncing the same sheet again keeps the real links", stored() == WANT, str(stored()))
+check("and the stats stay on them", shown()["r1"]["likes"] == 72 and shown()["r2"]["likes"] == 12)
+looked_up.clear()
+fb_refresh()
+check("a known share link is not looked up again", SH not in looked_up and SH2 not in looked_up, str(looked_up))
+check("the second refresh gives the same report", stored() == WANT and shown()["r1"]["likes"] == 72)
+NEW = "https://www.facebook.com/page2/posts/444"
+SHEET["kols"][1]["links"] = [link("facebook", NEW, "")]
+client.post("/api/roster/report/bulk?campaign=sl", headers=H, json=SHEET)
+check("a corrected link in the sheet wins", stored()["r2"] == NEW)
+client.post("/api/roster/report/bulk?campaign=other", headers=H, json={"kols": [
+    {"username": "z", "group": "G", "links": [link("facebook", SH, "")]}]})
+check("another campaign is not affected", client.get(
+    "/api/roster/report?campaign=other", headers=H).json()["kols"][0]["links"][0]["url"] == SH)
+check("a login page or a profile is never remembered",
+      not rr._is_real_post_link("https://www.facebook.com/login")
+      and not rr._is_real_post_link("https://www.facebook.com/somepage"))
+
 print()
 if FAILS:
     print(f"FAIL: {len(FAILS)} check(s) failed")
